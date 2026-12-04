@@ -1,6 +1,6 @@
 # Administración privada de clientes y cuentas
 
-El catálogo vive únicamente en Supabase. Informes permite **archivar/reactivar**, registrar revisiones y emitir informes; no permite altas, borrados, renombres ni cambios de cuentas. La API también los bloquea. Importar un respaldo o unir datos locales no puede crear ni eliminar clientes.
+El catálogo vive únicamente en Supabase. Informes permite **añadir clientes por área** (Meta Ads, Google Ads, Meta orgánico), **archivar/reactivar por servicio**, registrar revisiones y emitir informes. Los borrados y los cambios fuera de cartera/nombre/servicios/cuentas siguen reservados al administrador de la base de datos. Importar un respaldo o unir datos locales no puede crear ni eliminar clientes.
 
 Usar **Supabase Dashboard → SQL Editor** con una cuenta administradora. Nunca pegar claves de servidor en Informes, Companion, Git, issues o chats públicos. Las consultas siguientes son plantillas: reemplazar los valores entre `<...>` **sólo dentro de Supabase**. No commitear el SQL ya completado ni sus resultados.
 

@@ -16,9 +16,10 @@ test('isolated PostgreSQL: CAS, RLS, account matching, event deduplication and l
     await db.exec(`insert into auth.users values('${a}','a@example.invalid'),('${b}','b@example.invalid'); set role authenticated; select set_config('request.jwt.claim.sub','${a}',false);`)
     const write = changes => db.query('select * from public.fng_apply_changes($1::jsonb)',[JSON.stringify(changes)])
     const adminWrite=async changes=>{await db.exec('reset role');try{return await write(changes)}finally{await db.exec('set role authenticated')}}
-    const client={kind:'client',id:'c',expectedVersion:0,payload:{id:'c',name:'CLIENTE',active:true,advertisingAccounts:[{platform:'meta_ads',accountId:'987654321',owner:''}]}}
-    await assert.rejects(write([client]),/base de datos/)
-    await adminWrite([client])
+    const client={kind:'client',id:'c',expectedVersion:0,payload:{id:'c',name:'CLIENTE',active:true,services:['meta_ads'],advertisingAccounts:[{platform:'meta_ads',accountId:'987654321',owner:''}]}}
+    await write([client])
+    await write([{kind:'client',id:'organic',expectedVersion:0,payload:{id:'organic',name:'ORGÁNICO',active:true,services:['meta_organic']}}])
+    await assert.rejects(write([{...client,expectedVersion:1,payload:{...client.payload,id:'otro'}}]),/cartera|ID/)
     const review={kind:'review',id:'r',expectedVersion:0,payload:{id:'r',clientId:'c',date:'2026-10-14',actions:'Acción',observations:'Nota',createdAt:'2026-10-14T12:00:00Z'}}
     await write([review])
     await assert.rejects(write([{...review,payload:{...review.payload,observations:'Stale'}}]),/FNG_CONFLICT/)
@@ -57,7 +58,7 @@ test('isolated PostgreSQL: CAS, RLS, account matching, event deduplication and l
     await assert.rejects(write([{...customReview,expectedVersion:10,payload:{...customReview.payload,actionEntries:[{...custom,customDefinition:{...definition,label:'Alterada'}}]}}]),/alterada/)
     await assert.rejects(write([{kind:'action',id:definition.id,expectedVersion:1,payload:{...definition,scope:'general'}}]),/general|inmutables/)
     await assert.rejects(write([{kind:'action',id:definition.id,expectedVersion:1,payload:definition,deleted:true}]),/historial/)
-    const secondClient={...client,id:'d',payload:{id:'d',name:'OTRO',active:true}}
+    const secondClient={...client,id:'d',expectedVersion:0,payload:{id:'d',name:'OTRO',active:true,services:['meta_organic']}}
     await adminWrite([secondClient])
     const otherReview={...customReview,id:'other',expectedVersion:0,payload:{...customReview.payload,id:'other',clientId:'d'}}
     await assert.rejects(write([otherReview]),/otro cliente/)
@@ -72,7 +73,8 @@ test('isolated PostgreSQL: CAS, RLS, account matching, event deduplication and l
     const result=await db.query("select client_id, payload->>'clientId' as mapped from public.fng_records where kind='event'")
     assert.equal(result.rows.length,1)
     assert.equal(result.rows[0].mapped,'c')
-    await adminWrite([{...client,expectedVersion:1,payload:{...client.payload,advertisingAccounts:[...client.payload.advertisingAccounts,{platform:'google_ads',accountId:'9000000035',owner:'Urbano Propiedades'}]}},{kind:'client',id:'meta-only',expectedVersion:0,payload:{id:'meta-only',name:'META DISTINTO',active:true,advertisingAccounts:[{platform:'meta_ads',accountId:'9000000035',owner:''}]}}])
+    const liveClient=(await db.query("select version,payload from public.fng_records where kind='client' and id='c'")).rows[0]
+    await adminWrite([{kind:'client',id:'c',expectedVersion:liveClient.version,payload:{...liveClient.payload,services:['meta_ads','google_ads'],advertisingAccounts:[...liveClient.payload.advertisingAccounts,{platform:'google_ads',accountId:'9000000035',owner:'Urbano Propiedades'}]}},{kind:'client',id:'meta-only',expectedVersion:0,payload:{id:'meta-only',name:'META DISTINTO',active:true,services:['meta_ads'],advertisingAccounts:[{platform:'meta_ads',accountId:'9000000035',owner:''}]}}])
     const google={...events[0],id:'00000000-0000-4000-8000-000000000998',platform:'google_ads',accountCandidate:'9000000035'}
     await db.query('select public.fng_ingest_activity($1::jsonb)',[JSON.stringify([google])])
     assert.equal((await db.query("select client_id from public.fng_records where kind='event' and id=$1",[google.id])).rows[0].client_id,'c','Same numeric ID on Meta must not affect Google mapping')
@@ -83,12 +85,13 @@ test('isolated PostgreSQL: CAS, RLS, account matching, event deduplication and l
     const catalog=(await db.query('select public.fng_companion_catalog() as catalog')).rows[0].catalog
     assert.equal(catalog.contexts.length,1)
     assert.equal(catalog.accounts.filter(account=>account.platform==='google_ads').length,1)
-    await assert.rejects(write([{...client,expectedVersion:2,payload:{...client.payload,name:'Changed'}}]),/sólo se permite/)
-    await assert.rejects(db.query("delete from public.fng_records where kind='client' and id='c'"),/base de datos/)
+    await write([{kind:'client',id:'c',expectedVersion:(await db.query("select version from public.fng_records where kind='client' and id='c'")).rows[0].version,payload:{...(await db.query("select payload from public.fng_records where kind='client' and id='c'")).rows[0].payload,name:'Changed'}}])
+    assert.equal((await db.query("select payload->>'name' as name from public.fng_records where kind='client' and id='c'")).rows[0].name,'Changed')
+    await assert.rejects(db.query("delete from public.fng_records where kind='client' and id='c'"),/eliminar|base de datos/)
     await assert.rejects(db.query("delete from public.fng_ad_accounts"),/permission denied/)
     await assert.rejects(db.query("delete from public.fng_account_contexts"),/permission denied/)
     const live=(await db.query("select * from public.fng_records where kind='client' and id='c'")).rows[0]
-    await write([{kind:'client',id:'c',expectedVersion:live.version,payload:{...live.payload,archivedPlatforms:['meta_ads']}}])
+    await write([{kind:'client',id:'c',expectedVersion:live.version,payload:{...live.payload,archivedServices:['meta_ads']}}])
     const scopedCatalog=(await db.query('select public.fng_companion_catalog() as catalog')).rows[0].catalog
     assert.equal(scopedCatalog.accounts.find(a=>a.clientId==='c'&&a.platform==='meta_ads').active,false)
     assert.equal(scopedCatalog.accounts.find(a=>a.clientId==='c'&&a.platform==='google_ads').active,true)

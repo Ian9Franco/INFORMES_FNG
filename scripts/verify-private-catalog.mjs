@@ -65,7 +65,7 @@ try {
   await page.getByRole('button',{name:'Mi cuenta · DB activa',exact:true}).waitFor()
   await page.waitForTimeout(600)
   assert.equal(writes.length,0,'Reloading cannot create or mutate managed clients')
-  assert.equal(await page.getByRole('button',{name:'Agregar cliente',exact:true}).count(),0)
+  assert.equal(await page.getByRole('button',{name:'Añadir cliente',exact:true}).count(),3)
   assert.deepEqual(errors,[])
   console.log('Private DB catalog: 17 Google bindings, no bundled seed or automatic writes, archived state preserved and responsive Meta/Google labels')
 } catch(error) {
