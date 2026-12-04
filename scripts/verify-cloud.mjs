@@ -343,10 +343,10 @@ try {
   assert.ok(accountBounds.x>=0&&accountBounds.x+accountBounds.width<=390&&accountBounds.y>=0&&accountBounds.y+accountBounds.height<=844,'Account menu fits the mobile viewport')
   await phone.page.keyboard.press('Escape')
 
-  // Client catalog is DB-administered: only archive/reactivate is exposed.
+  // Client catalog syncs from DB; per-service add and archive/reactivate are exposed.
   await pc.page.getByRole('navigation',{name:'Navegación principal'}).getByRole('button',{name:'Clientes',exact:true}).click()
   await pc.page.getByRole('heading',{name:'Clientes',exact:true}).waitFor()
-  assert.equal(await pc.page.getByRole('button',{name:'Agregar cliente',exact:true}).count(),0)
+  assert.equal(await pc.page.getByRole('button',{name:'Añadir cliente',exact:true}).count(),3)
   assert.equal(await pc.page.locator('.client-management-row button[aria-label^="Eliminar"]').count(),0)
   const accountBefore=structuredClone(rows.get('client:a').payload.advertisingAccounts)
   await pc.page.getByRole('button',{name:'Archivar ALLEGRA',exact:true}).click()

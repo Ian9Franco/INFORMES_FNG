@@ -18,6 +18,7 @@ import { captureReportPngs, pdfFromPngs } from './report-pdf'
 import ReportArchivePanel from './components/ReportArchivePanel'
 import { formatAccountId } from './account-catalog'
 import { sortClients, withManagedClients } from './clients'
+import ClientServiceDialog from './components/ClientServiceDialog'
 import { ExternalLink } from 'lucide-react'
 import { monthBounds, samePayload } from './sync/records'
 import { activePlatforms, clientPlatforms, platformActive, platformLabel, PLATFORMS, scopedReviews, togglePlatform } from './platforms'
@@ -133,6 +134,7 @@ export default function App({ initialData, onChange, storageMode = 'local', user
   const [pendingText, setPendingText] = useState('')
   const [clientSearch, setClientSearch] = useState('')
   const [clientFilter, setClientFilter] = useState<ClientFilter>('activos')
+  const [clientServiceAdd, setClientServiceAdd] = useState<WorkService | null>(null)
   const [printMode, setPrintMode] = useState<PrintMode>('grilla')
   const [printBundle, setPrintBundle] = useState<'single' | 'both'>('single')
   const [celebrate, setCelebrate] = useState(false)
@@ -473,6 +475,18 @@ export default function App({ initialData, onChange, storageMode = 'local', user
     setNotice(`${platformLabel(platform)} · ${platformActive(clientItem,platform) ? 'cliente archivado' : 'cliente reactivado'}`)
   }
 
+  function saveClientForService(clientItem: Client) {
+    const area = clientServiceAdd
+    setDb(currentDb => ({
+      ...currentDb,
+      clients: sortClients(currentDb.clients.some(item => item.id === clientItem.id)
+        ? currentDb.clients.map(item => item.id === clientItem.id ? clientItem : item)
+        : [...currentDb.clients, clientItem]),
+    }))
+    setClientServiceAdd(null)
+    if (area) setNotice(`Cliente guardado en ${platformLabel(area)}`)
+  }
+
 
   function changeWeek(amount: number) {
     const next = date(week)
@@ -722,13 +736,13 @@ export default function App({ initialData, onChange, storageMode = 'local', user
 
       {tab === 'clientes' ? <>
         <section className="panel client-toolbar">
-          <div><span className="section-kicker">CATÁLOGO ADMINISTRADO</span><p className="helper-text">Los clientes y sus cuentas se añaden, modifican o eliminan únicamente desde la base de datos. Acá podés archivarlos o reactivarlos sin perder su historial.</p></div>
+          <div><span className="section-kicker">CARTERA POR ÁREA</span><p className="helper-text">Añadí clientes nuevos o asigná uno existente a Meta Ads, Google o Meta orgánico. Archivar o reactivar afecta sólo el área elegida y se guarda en tu base de datos.</p></div>
           <div className="backup-actions"><span>Respaldo de datos</span><div><button className="secondary-button" onClick={exportBackup}><Icon name="download" />Exportar</button><label className="secondary-button file-button"><Icon name="upload" />Importar<input type="file" accept=".json,application/json" onChange={event => { const file = event.target.files?.[0]; if (file) importBackup(file); event.target.value = '' }} /></label></div></div>
         </section>
 
         <section className="panel clients-panel">
           <div className="clients-controls"><div className="search-box"><Icon name="search" /><input value={clientSearch} onChange={event => setClientSearch(event.target.value)} placeholder="Buscar cliente" aria-label="Buscar cliente" /></div><SlidingFilter label="Filtrar clientes" value={clientFilter} options={clientFilters} onChange={setClientFilter} /></div>
-          {PLATFORMS.map(platform => <section className="platform-section" aria-label={`Clientes ${platformLabel(platform)}`} key={platform}><header className="platform-section-heading"><h3>{platformLabel(platform)}</h3></header><div className="client-list-header"><span>Cliente</span><span>Actividad</span><span>Estado</span><span>Acciones</span></div>
+          {PLATFORMS.map(platform => <section className="platform-section" aria-label={`Clientes ${platformLabel(platform)}`} key={platform}><header className="platform-section-heading"><div><h3>{platformLabel(platform)}</h3></div><button type="button" className="secondary-button" onClick={() => setClientServiceAdd(platform)} aria-label={`Añadir cliente a ${platformLabel(platform)}`}>Añadir cliente</button></header><div className="client-list-header"><span>Cliente</span><span>Actividad</span><span>Estado</span><span>Acciones</span></div>
           {filteredClients.some(client => clientPlatforms(client).includes(platform) && (clientFilter === 'todos' || platformActive(client,platform) === (clientFilter === 'activos'))) ? <div className="client-management-list">{filteredClients.filter(client => clientPlatforms(client).includes(platform) && (clientFilter === 'todos' || platformActive(client,platform) === (clientFilter === 'activos'))).map(clientItem => {
             const reviewCount = reviews.filter(item => item.clientId === clientItem.id && reviewService(item) === platform).length
             const pendingCount = db.pending.filter(item => item.clientId === clientItem.id && (!item.platform && !item.service || (item.service ?? item.platform) === platform) && !item.resolved).length
@@ -740,6 +754,7 @@ export default function App({ initialData, onChange, storageMode = 'local', user
             </article>
           })}</div> : <p className="platform-empty">Sin resultados en esta plataforma.</p>}</section>)}
         </section>
+        {clientServiceAdd ? <ClientServiceDialog platform={clientServiceAdd} clients={clients} onClose={() => setClientServiceAdd(null)} onSubmit={saveClientForService} /> : null}
       </> : null}
 
       {tab === 'informes' ? <div className="reports-layout">

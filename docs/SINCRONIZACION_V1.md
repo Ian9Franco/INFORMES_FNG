@@ -49,7 +49,7 @@ Pruebas adicionales: `tests/sync.test.mjs` y `scripts/verify-sync-resolution.mjs
 
 ### Catálogo privado y alcance de navegación
 
-Los clientes, cuentas Meta/Google y contextos confirmados se administran exclusivamente en Supabase. No hay seed ni IDs reales en el bundle. Ver [administración paso a paso](ADMINISTRAR_CLIENTES.md). Informes sólo permite archivar/reactivar; las mismas restricciones se aplican en la DB. Backups y unión de registros no añaden ni eliminan clientes.
+Los clientes y cuentas se sincronizan desde Supabase; no hay seed ni IDs reales en el bundle. Ver [administración](ADMINISTRAR_CLIENTES.md). Desde Informes podés añadir clientes por área y archivar/reactivar por servicio; los contextos confirmados y los borrados siguen siendo administración avanzada en la DB. Los respaldos no añaden ni eliminan clientes.
 
 Companion obtiene su catálogo mediante `fng_companion_catalog()`, con Auth/RLS, caché privada por usuario de una hora y renovación manual. No consulta por navegación ni conserva la caché al desconectar. Google se vincula por su Customer ID real o un par de contexto confirmado en DB; Meta por `act` o una página/perfil confirmado. Los IDs de usuario, negocio, campaña y redirección se descartan. Sólo se admiten rutas Ads y calendario/compositor explícitos de Meta, nunca navegación general.
 
