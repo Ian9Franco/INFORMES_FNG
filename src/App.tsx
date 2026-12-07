@@ -17,7 +17,7 @@ import { activeReportStore, reportFileName } from './report-export'
 import { captureReportPngs, pdfFromPngs } from './report-pdf'
 import ReportArchivePanel from './components/ReportArchivePanel'
 import { formatAccountId } from './account-catalog'
-import { sortClients, withManagedClients } from './clients'
+import { isClientFullyArchived, mergeDuplicateClientsIfNeeded, purgeClientFromStore, sortClients, withManagedClients } from './clients'
 import ClientServiceDialog from './components/ClientServiceDialog'
 import { ExternalLink } from 'lucide-react'
 import { monthBounds, samePayload } from './sync/records'
@@ -45,9 +45,9 @@ import {
 
 type Tab = 'jornada' | 'semana' | 'clientes' | 'informes'
 type PrintMode = 'grilla' | 'detalle'
-type ClientFilter = 'activos' | 'archivados' | 'todos'
+type ClientFilter = 'activos' | 'archivados'
 type DailyFilter = 'todos' | 'pendientes' | 'revisados'
-const clientFilters: readonly { value: ClientFilter; label: string }[] = [{ value: 'activos', label: 'Activos' }, { value: 'archivados', label: 'Archivados' }, { value: 'todos', label: 'Todos' }]
+const clientFilters: readonly { value: ClientFilter; label: string }[] = [{ value: 'activos', label: 'Activos' }, { value: 'archivados', label: 'Archivados' }]
 const dailyFilters: readonly { value: DailyFilter; label: string }[] = [{ value: 'todos', label: 'Todos' }, { value: 'pendientes', label: 'Por revisar' }, { value: 'revisados', label: 'Revisados' }]
 type IconName = 'home' | 'calendar' | 'users' | 'report' | 'plus' | 'search' | 'check' | 'clock' | 'archive' | 'trash' | 'download' | 'upload' | 'print' | 'chevron-left' | 'chevron-right' | 'close' | 'lock' | 'unlock'
 
@@ -99,7 +99,7 @@ function EmptyState({ icon, title, text }: { icon: IconName; title: string; text
 }
 
 export default function App({ initialData, onChange, storageMode = 'local', userId, onPeriodChange, onExport, onImport, onSync, headerTools, readOnly = false }: { onSync?: () => Promise<void>; readOnly?: boolean; headerTools?: React.ReactNode; initialData?: Store; onChange?: (data: Store) => void; storageMode?: 'local' | 'cloud'; userId?: string; onPeriodChange?: (start: string, end: string) => void; onExport?: () => Promise<Store>; onImport?: (store: Store) => Promise<void> }) {
-  const [db, setDbState] = useState<Store>(() => { const store = initialData ?? load(); return { ...store, clients: sortClients(store.clients) } })
+  const [db, setDbState] = useState<Store>(() => { const store = mergeDuplicateClientsIfNeeded(initialData ?? load()); return { ...store, clients: sortClients(store.clients) } })
   const { confirm, confirmation } = useConfirmation()
   const dbRef = useRef(db)
   dbRef.current = db
@@ -134,7 +134,7 @@ export default function App({ initialData, onChange, storageMode = 'local', user
   const [pendingText, setPendingText] = useState('')
   const [clientSearch, setClientSearch] = useState('')
   const [clientFilter, setClientFilter] = useState<ClientFilter>('activos')
-  const [clientServiceAdd, setClientServiceAdd] = useState<WorkService | null>(null)
+  const [clientServiceAdd, setClientServiceAdd] = useState<{ platform: WorkService; clientId?: string } | null>(null)
   const [printMode, setPrintMode] = useState<PrintMode>('grilla')
   const [printBundle, setPrintBundle] = useState<'single' | 'both'>('single')
   const [celebrate, setCelebrate] = useState(false)
@@ -308,6 +308,8 @@ export default function App({ initialData, onChange, storageMode = 'local', user
   const filteredClients = useMemo(() => {
     const query = clientSearch.trim().toLocaleLowerCase('es')
     return clients.filter(clientItem => {
+      const archived = isClientFullyArchived(clientItem)
+      if (clientFilter === 'activos' ? archived : !archived) return false
       const searchable = `${clientItem.name} ${clientItem.advertisingAccounts?.map(account => `${account.owner} ${account.accountId}`).join(' ') ?? ''}`.toLocaleLowerCase('es')
       return !query || searchable.includes(query)
     })
@@ -476,7 +478,7 @@ export default function App({ initialData, onChange, storageMode = 'local', user
   }
 
   function saveClientForService(clientItem: Client) {
-    const area = clientServiceAdd
+    const area = clientServiceAdd?.platform
     setDb(currentDb => ({
       ...currentDb,
       clients: sortClients(currentDb.clients.some(item => item.id === clientItem.id)
@@ -485,6 +487,18 @@ export default function App({ initialData, onChange, storageMode = 'local', user
     }))
     setClientServiceAdd(null)
     if (area) setNotice(`Cliente guardado en ${platformLabel(area)}`)
+  }
+
+  async function deleteClient(clientItem: Client) {
+    if (!isClientFullyArchived(clientItem)) { setNotice('Archivá todas las áreas antes de eliminar este cliente.'); return }
+    if (!await confirm({
+      title: `¿Eliminar «${clientItem.name}» permanentemente?`,
+      message: 'Esta acción borra todos los datos del cliente en tu base de datos: revisiones, pendientes, acciones personalizadas, registros de actividad y sincronización. No se puede deshacer.',
+      accept: 'Eliminar cliente',
+      danger: true,
+    })) return
+    setDb(currentDb => purgeClientFromStore(currentDb, clientItem.id))
+    setNotice(`${clientItem.name} eliminado de tu cartera`)
   }
 
 
@@ -633,7 +647,7 @@ export default function App({ initialData, onChange, storageMode = 'local', user
   const pageTitles: Record<Tab, { eyebrow: string; title: string; description: string }> = {
     jornada: { eyebrow: 'RESUMEN DIARIO', title: 'Mi jornada', description: 'Organizá las revisiones de hoy y resolvé tus pendientes.' },
     semana: { eyebrow: 'SEGUIMIENTO', title: 'Control semanal', description: 'Registrá el seguimiento diario de cada cliente.' },
-    clientes: { eyebrow: 'CARTERA', title: 'Clientes', description: 'Administrá las cuentas que forman parte de tus informes.' },
+    clientes: { eyebrow: 'CARTERA', title: 'Clientes', description: 'Un cliente por nombre: activá Meta Ads, Google o Meta orgánico sin duplicar la ficha.' },
     informes: { eyebrow: 'ENTREGABLES', title: 'Informes', description: 'Prepará un informe semanal o mensual, simple o detallado.' },
   }
 
@@ -736,25 +750,31 @@ export default function App({ initialData, onChange, storageMode = 'local', user
 
       {tab === 'clientes' ? <>
         <section className="panel client-toolbar">
-          <div><span className="section-kicker">CARTERA POR ÁREA</span><p className="helper-text">Añadí clientes nuevos o asigná uno existente a Meta Ads, Google o Meta orgánico. Archivar o reactivar afecta sólo el área elegida y se guarda en tu base de datos.</p></div>
+          <div><span className="section-kicker">CARTERA</span><p className="helper-text">Cada cliente aparece una sola vez. Activá o archivá Meta Ads, Google o Meta orgánico por separado. En archivados podés eliminar la ficha y todo su historial.</p></div>
+          <motion.button type="button" className="primary-button add-client" onClick={() => setClientServiceAdd({ platform: 'meta_ads' })} aria-label="Añadir cliente"><Icon name="plus" /><span>Añadir cliente</span></motion.button>
           <div className="backup-actions"><span>Respaldo de datos</span><div><button className="secondary-button" onClick={exportBackup}><Icon name="download" />Exportar</button><label className="secondary-button file-button"><Icon name="upload" />Importar<input type="file" accept=".json,application/json" onChange={event => { const file = event.target.files?.[0]; if (file) importBackup(file); event.target.value = '' }} /></label></div></div>
         </section>
 
         <section className="panel clients-panel">
           <div className="clients-controls"><div className="search-box"><Icon name="search" /><input value={clientSearch} onChange={event => setClientSearch(event.target.value)} placeholder="Buscar cliente" aria-label="Buscar cliente" /></div><SlidingFilter label="Filtrar clientes" value={clientFilter} options={clientFilters} onChange={setClientFilter} /></div>
-          {PLATFORMS.map(platform => <section className="platform-section" aria-label={`Clientes ${platformLabel(platform)}`} key={platform}><header className="platform-section-heading"><div><h3>{platformLabel(platform)}</h3></div><button type="button" className="secondary-button" onClick={() => setClientServiceAdd(platform)} aria-label={`Añadir cliente a ${platformLabel(platform)}`}>Añadir cliente</button></header><div className="client-list-header"><span>Cliente</span><span>Actividad</span><span>Estado</span><span>Acciones</span></div>
-          {filteredClients.some(client => clientPlatforms(client).includes(platform) && (clientFilter === 'todos' || platformActive(client,platform) === (clientFilter === 'activos'))) ? <div className="client-management-list">{filteredClients.filter(client => clientPlatforms(client).includes(platform) && (clientFilter === 'todos' || platformActive(client,platform) === (clientFilter === 'activos'))).map(clientItem => {
-            const reviewCount = reviews.filter(item => item.clientId === clientItem.id && reviewService(item) === platform).length
-            const pendingCount = db.pending.filter(item => item.clientId === clientItem.id && (!item.platform && !item.service || (item.service ?? item.platform) === platform) && !item.resolved).length
-            return <article key={clientItem.id} className="client-management-row">
-              <div className="client-identity"><span className="client-avatar large">{clientItem.name.slice(0, 2)}</span><div><strong>{clientItem.name}</strong>{platform === 'meta_organic' ? <small>Historias y feed · no requiere cuenta de pauta</small> : clientItem.advertisingAccounts?.some(account => account.platform === platform) ? clientItem.advertisingAccounts.filter(account => account.platform === platform).map(account => <small key={`${account.platform}:${account.accountId}`} className="account-binding"><span>{account.owner}</span><button type="button" title="Copiar ID de cuenta publicitaria" onClick={() => { navigator.clipboard.writeText(account.accountId).then(() => setNotice('ID de cuenta copiado')).catch(() => setError('No se pudo copiar el ID.')) }}>{account.platform === 'google_ads' ? 'Google Ads' : 'Meta'} · {formatAccountId(account)}</button></small>) : <small>Sin cuenta publicitaria vinculada</small>}</div></div>
+          <div className="client-list-header client-list-header-unified"><span>Cliente</span><span>Áreas</span><span>Actividad</span><span>Acciones</span></div>
+          {filteredClients.length ? <div className="client-management-list">{filteredClients.map(clientItem => {
+            const reviewCount = reviews.filter(item => item.clientId === clientItem.id).length
+            const pendingCount = db.pending.filter(item => item.clientId === clientItem.id && !item.resolved).length
+            return <article key={clientItem.id} className="client-management-row client-management-row-unified">
+              <div className="client-identity"><span className="client-avatar large">{clientItem.name.slice(0, 2)}</span><div><strong>{clientItem.name}</strong>{clientItem.advertisingAccounts?.length ? clientItem.advertisingAccounts.map(account => <small key={`${account.platform}:${account.accountId}`} className="account-binding"><span>{account.owner}</span><button type="button" title="Copiar ID de cuenta publicitaria" onClick={() => { navigator.clipboard.writeText(account.accountId).then(() => setNotice('ID de cuenta copiado')).catch(() => setError('No se pudo copiar el ID.')) }}>{account.platform === 'google_ads' ? 'Google Ads' : 'Meta'} · {formatAccountId(account)}</button></small>) : <small>Meta orgánico u otras áreas sin cuenta de pauta</small>}</div></div>
+              <div className="client-platforms" role="group" aria-label={`Áreas de ${clientItem.name}`}>{PLATFORMS.map(platform => {
+                const enabled = clientPlatforms(clientItem).includes(platform)
+                if (!enabled) return <button type="button" key={platform} className="platform-chip is-add" onClick={() => setClientServiceAdd({ platform, clientId: clientItem.id })} aria-label={`Añadir ${platformLabel(platform)} a ${clientItem.name}`}>+ {platformLabel(platform)}</button>
+                const active = platformActive(clientItem, platform)
+                return <button type="button" key={platform} className={`platform-chip ${active ? 'is-active' : 'is-archived'}`} onClick={() => toggleClient(clientItem, platform)} aria-pressed={active} title={active ? `Archivar ${platformLabel(platform)}` : `Reactivar ${platformLabel(platform)}`}>{platformLabel(platform)}</button>
+              })}</div>
               <div className="client-stats"><span><b>{reviewCount}</b> revisiones</span><span><b>{pendingCount}</b> pendientes</span></div>
-              <span className={`state-pill ${platformActive(clientItem,platform) ? 'done' : 'archived'}`}>{platformActive(clientItem,platform) ? 'Activo' : 'Archivado'}</span>
-              <div className="row-actions"><button className="icon-button" onClick={() => toggleClient(clientItem,platform)} title={platformActive(clientItem,platform) ? 'Archivar' : 'Reactivar'} aria-label={platformActive(clientItem,platform) ? `Archivar ${clientItem.name}` : `Reactivar ${clientItem.name}`}><Icon name="archive" /></button></div>
+              <div className="row-actions">{clientFilter === 'archivados' ? <button className="icon-button danger" onClick={() => void deleteClient(clientItem)} title="Eliminar cliente" aria-label={`Eliminar ${clientItem.name}`}><Icon name="trash" /></button> : null}</div>
             </article>
-          })}</div> : <p className="platform-empty">Sin resultados en esta plataforma.</p>}</section>)}
+          })}</div> : <p className="platform-empty">{clientFilter === 'activos' ? 'No hay clientes activos. Añadí uno nuevo o reactivá un área archivada.' : 'No hay clientes archivados en todas sus áreas.'}</p>}
         </section>
-        {clientServiceAdd ? <ClientServiceDialog platform={clientServiceAdd} clients={clients} onClose={() => setClientServiceAdd(null)} onSubmit={saveClientForService} /> : null}
+        {clientServiceAdd ? <ClientServiceDialog platform={clientServiceAdd.platform} clients={clients} presetClientId={clientServiceAdd.clientId} onClose={() => setClientServiceAdd(null)} onSubmit={saveClientForService} /> : null}
       </> : null}
 
       {tab === 'informes' ? <div className="reports-layout">
