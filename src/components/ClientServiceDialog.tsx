@@ -10,11 +10,13 @@ type Mode = 'new' | 'existing'
 export default function ClientServiceDialog({
   platform,
   clients,
+  presetClientId,
   onClose,
   onSubmit,
 }: {
   platform: WorkService
   clients: readonly Client[]
+  presetClientId?: string
   onClose: () => void
   onSubmit: (client: Client) => void
 }) {
@@ -22,9 +24,9 @@ export default function ClientServiceDialog({
   const titleId = useId()
   const needsAccount = platform !== 'meta_organic'
   const missing = useMemo(() => clientsMissingService(clients, platform), [clients, platform])
-  const [mode, setMode] = useState<Mode>(missing.length ? 'existing' : 'new')
+  const [mode, setMode] = useState<Mode>((presetClientId || missing.length) ? 'existing' : 'new')
   const [name, setName] = useState('')
-  const [clientId, setClientId] = useState(missing[0]?.id ?? '')
+  const [clientId, setClientId] = useState(presetClientId ?? missing[0]?.id ?? '')
   const [accountId, setAccountId] = useState('')
   const [owner, setOwner] = useState('')
   const [error, setError] = useState('')
@@ -58,7 +60,7 @@ export default function ClientServiceDialog({
       <div>
         <span className="section-kicker">CARTERA · {serviceLabel(platform).toUpperCase()}</span>
         <h2 id={titleId}>Añadir a {serviceLabel(platform)}</h2>
-        <p>El cliente queda activo sólo en esta área. Podés archivarlo después sin afectar las demás.</p>
+        <p>{presetClientId ? 'Se añadirá esta área al cliente elegido sin duplicar su ficha.' : 'Cada cliente tiene una sola ficha. Podés activar o archivar cada área por separado.'}</p>
       </div>
       <button type="button" className="icon-button" aria-label="Cerrar" onClick={onClose}>×</button>
     </header>

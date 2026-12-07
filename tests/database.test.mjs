@@ -25,7 +25,7 @@ test('isolated PostgreSQL: CAS, RLS, account matching, event deduplication and l
     await assert.rejects(write([{...review,payload:{...review.payload,observations:'Stale'}}]),/FNG_CONFLICT/)
     await write([{...review,expectedVersion:1,payload:{...review.payload,observations:'Nueva'}}])
     assert.equal((await db.query("select version from public.fng_records where kind='review'")).rows[0].version,2)
-    await assert.rejects(write([{...client,expectedVersion:1,deleted:true}]),/sólo se permite|historial/)
+    await assert.rejects(write([{...client,expectedVersion:1,deleted:true}]),/archivadas|historial|sólo se permite/)
     await write([{kind:'closure',id:'2026-10-12',expectedVersion:0,payload:{id:'2026-10-12'}}])
     await assert.rejects(write([{...review,expectedVersion:2,payload:{...review.payload,observations:'Cerrada'}}]),/cerrada/)
     await write([{...review,expectedVersion:2,payload:{...review.payload,observations:'Restaurada'}},{kind:'closure',id:'2026-10-12',expectedVersion:1,deleted:true,payload:{id:'2026-10-12'}}])
@@ -52,12 +52,15 @@ test('isolated PostgreSQL: CAS, RLS, account matching, event deduplication and l
     await assert.rejects(write([{...storyReview,expectedVersion:9,payload:{...storyReview.payload,actionEntries:[{...namedDays,storyCounts:[{day:'sat',quantity:3,titles:['A','B','C','D']},{day:'sun',quantity:2}]}]}}]),/Títulos de historias/)
     const definition={id:'custom.00000000-0000-4000-8000-000000000003',label:'Actualicé catálogo',platform:'meta_ads',scope:'client',clientId:'c'}
     const custom={...story,id:'custom-entry',typeId:definition.id,customDefinition:definition}; delete custom.scheduledDays
+    const disposableAction={...definition,id:'custom.00000000-0000-4000-8000-0000000000aa',label:'Disposable client action'}
+    await write([{kind:'action',id:disposableAction.id,expectedVersion:0,payload:disposableAction}])
+    await write([{kind:'action',id:disposableAction.id,expectedVersion:1,payload:disposableAction,deleted:true}])
+    assert.equal((await db.query("select deleted from public.fng_records where kind='action' and id=$1",[disposableAction.id])).rows[0].deleted,true)
     const customReview={...storyReview,expectedVersion:9,payload:{...storyReview.payload,actionEntries:[custom,{...story,id:'post',typeId:'meta.post.scheduled'}]}}
     // Reversed order must still create the definition before the review.
     await write([customReview,{kind:'action',id:definition.id,expectedVersion:0,payload:definition}])
     await assert.rejects(write([{...customReview,expectedVersion:10,payload:{...customReview.payload,actionEntries:[{...custom,customDefinition:{...definition,label:'Alterada'}}]}}]),/alterada/)
     await assert.rejects(write([{kind:'action',id:definition.id,expectedVersion:1,payload:{...definition,scope:'general'}}]),/general|inmutables/)
-    await assert.rejects(write([{kind:'action',id:definition.id,expectedVersion:1,payload:definition,deleted:true}]),/historial/)
     const secondClient={...client,id:'d',expectedVersion:0,payload:{id:'d',name:'OTRO',active:true,services:['meta_organic']}}
     await adminWrite([secondClient])
     const otherReview={...customReview,id:'other',expectedVersion:0,payload:{...customReview.payload,id:'other',clientId:'d'}}
@@ -66,6 +69,7 @@ test('isolated PostgreSQL: CAS, RLS, account matching, event deduplication and l
     const generalEntry={...custom,typeId:general.id,customDefinition:general}
     await write([{...otherReview,payload:{...otherReview.payload,actionEntries:[generalEntry]}},{kind:'action',id:general.id,expectedVersion:0,payload:general}])
     await write([{...customReview,expectedVersion:10,payload:{...customReview.payload,actionEntries:[generalEntry]}}])
+    await assert.rejects(write([{kind:'action',id:general.id,expectedVersion:1,payload:general,deleted:true}]),/historial|conservan/)
     await assert.rejects(write([{kind:'action',id:'custom.00000000-0000-4000-8000-000000000005',expectedVersion:0,payload:{...general,id:'custom.00000000-0000-4000-8000-000000000005'}}]),/unique/)
     const events=[{id:'00000000-0000-4000-8000-000000000999',platform:'meta_ads',accountCandidate:'987654321',startedAt:new Date(Date.now()-600000).toISOString(),endedAt:new Date().toISOString(),focusedMs:600000,navigationSignals:4}]
     await db.query('select public.fng_ingest_activity($1::jsonb)',[JSON.stringify(events)])
@@ -103,6 +107,14 @@ test('isolated PostgreSQL: CAS, RLS, account matching, event deduplication and l
     await assert.rejects(write([{kind:'review',id:'platform-google',expectedVersion:1,payload:{...scopedBase,id:'platform-google',platform:'meta_ads'}}]),/inmutable/)
     await write([{kind:'client',id:'c',expectedVersion:live.version+1,payload:{...live.payload,active:false}}])
     assert.equal((await db.query('select public.fng_companion_catalog() as catalog')).rows[0].catalog.contexts.length,1,'Archiving must preserve context links')
+    const purgeClient={kind:'client',id:'purge',expectedVersion:0,payload:{id:'purge',name:'ELIMINAR',active:false,services:['meta_organic'],archivedServices:['meta_organic']}}
+    await write([purgeClient])
+    const purgeReview={kind:'review',id:'purge-review',expectedVersion:0,payload:{id:'purge-review',clientId:'purge',date:'2026-10-18',createdAt:'2026-10-18T12:00:00Z',actions:'',observations:''}}
+    await write([purgeReview])
+    await assert.rejects(write([{...purgeClient,expectedVersion:1,deleted:true}]),/historial/)
+    await write([{...purgeReview,expectedVersion:1,deleted:true,payload:purgeReview.payload}])
+    await write([{...purgeClient,expectedVersion:1,deleted:true,payload:purgeClient.payload}])
+    assert.equal((await db.query("select deleted from public.fng_records where kind='client' and id='purge'")).rows[0].deleted,true)
     await db.exec(`select set_config('request.jwt.claim.sub','${b}',false);`)
     assert.equal((await db.query('select * from public.fng_records')).rows.length,0)
     assert.deepEqual((await db.query('select public.fng_companion_catalog() as catalog')).rows[0].catalog,{version:1,accounts:[],contexts:[]})

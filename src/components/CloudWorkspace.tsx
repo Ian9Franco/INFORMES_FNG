@@ -5,7 +5,7 @@ import type { User } from '@supabase/supabase-js'
 import App from '../App'
 import { date, keyDate, load, type Store } from '../data'
 import { normalizeName } from '../account-catalog'
-import { withManagedClients } from '../clients'
+import { mergeDuplicateClientsIfNeeded, withManagedClients } from '../clients'
 import { supabase } from '../lib/supabase'
 import { SyncEngine, type SyncView } from '../sync/engine'
 import { recordKey, rowsStore, storeRecords, type Change, type RecordRow } from '../sync/records'
@@ -91,10 +91,12 @@ export default function CloudWorkspace({ user, onPassword, onSignOut }: { user: 
       return [...result.values()]
     } }, localStorage, `fng-outbox:${userId}`, next => {
       if (!alive) return
+      const merged = mergeDuplicateClientsIfNeeded(next.store)
+      if (merged.clients.length !== next.store.clients.length) queueMicrotask(() => engine.current?.edit(merged))
       const { start, end } = range.current
-      const cache = { ...next.store, reviews: next.store.reviews.filter(review => review.date >= start && review.date < end), activity: next.store.activity?.filter(event => event.date >= start && event.date < end) }
+      const cache = { ...merged, reviews: merged.reviews.filter(review => review.date >= start && review.date < end), activity: merged.activity?.filter(event => event.date >= start && event.date < end) }
       try { localStorage.setItem(`fng-cache:${userId}`, JSON.stringify(cache)) } catch { localStorage.removeItem(`fng-cache:${userId}`) }
-      setView(next)
+      setView({ ...next, store: merged })
     })
     engine.current = sync
 
